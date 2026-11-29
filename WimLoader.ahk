@@ -4,7 +4,7 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "2.2.0.013"
+version := "2.2.0.015"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
@@ -21,22 +21,21 @@ mainGui.Add("GroupBox", "x24 y24 w570 h302", "1. Select a destination disk")
 mainGui.SetFont("s9", "Segoe UI")
 mainGui.Add("Text", "x40 y52 w400 h20 c64748B", "The selected disk will be erased during installation.")
 UsbShow := mainGui.Add("CheckBox", "x40 y81 w130 h22", "Show USB drives")
-RefreshDiskButton := mainGui.Add("Button", "x460 y76 w118 h28", "Refresh disks")
 diskList := mainGui.Add("ListView", "x40 y114 w538 h154 -Multi", ["Disk", "Model", "Size", "Partition style"])
 diskList.ModifyCol(1, 65)
 diskList.ModifyCol(2, 190)
 diskList.ModifyCol(3, 85)
 diskList.ModifyCol(4, 150)
-diskStatusText := mainGui.Add("Text", "x40 y276 w520 h20 c64748B", "No destination disk selected")
-formatDiskButton := mainGui.Add("Button", "x40 y298 w160 h27 Disabled", "Format selected disk")
-mainGui.Add("Button", "x208 y298 w130 h27 Disabled", "Format all disks")
+diskStatusText := mainGui.Add("Text", "x40 y280 w250 h20 c64748B", "No destination disk selected")
+formatDiskButton := mainGui.Add("Button", "x305 y276 w145 h27 Disabled", "Format selected disk")
+mainGui.Add("Button", "x453 y276 w125 h27 Disabled", "Format all disks")
 
 mainGui.SetFont("s10 bold", "Segoe UI")
 mainGui.Add("GroupBox", "x24 y340 w570 h268", "2. Select a Windows image")
 mainGui.SetFont("s9", "Segoe UI")
 mainGui.Add("Text", "x40 y369 w360 h20 c64748B", "Choose a WIM file from the image source.")
 ChangePathButton := mainGui.Add("Button", "x342 y365 w112 h28", "Change path")
-RefreshImagesButton := mainGui.Add("Button", "x463 y365 w115 h28", "Refresh images")
+RefreshAllButton := mainGui.Add("Button", "x463 y365 w115 h28", "Refresh all")
 imagePathText := mainGui.Add("Edit", "x40 y401 w538 h27 ReadOnly")
 imagesList := mainGui.Add("ListBox", "x40 y438 w538 h152")
 
@@ -72,12 +71,11 @@ updateButton := mainGui.Add("Button", "x710 y620 w246 h32 Hidden", "")
 updateButton.OnEvent("Click", UpdateApp)
 
 UsbShow.OnEvent("Click", ShowDrivesUsb)
-RefreshDiskButton.OnEvent("Click", RefreshDisks)
 diskList.OnEvent("ItemSelect", DiskSelectionChanged)
 formatDiskButton.OnEvent("Click", FormatSelectedDisk)
 installButton.OnEvent("Click", InstallImage)
 ChangePathButton.OnEvent("Click", ChangePath)
-RefreshImagesButton.OnEvent("Click", RefreshImages)
+RefreshAllButton.OnEvent("Click", RefreshAll)
 imagesList.OnEvent("Change", ImageSelectionChanged)
 mainGui.OnEvent("Close", CloseApp)
 mainGui.Show("w980 h660")
@@ -173,12 +171,6 @@ listDisk(*)
 ShowDrivesUsb(*)
 {
     LogToWindow("Show USB checkbox selected", 1, 1)
-    listDisk()
-}
-
-RefreshDisks(*)
-{
-    LogToWindow("Refresh disks button pressed", 1, 1)
     listDisk()
 }
 
@@ -363,15 +355,25 @@ ChangePath(*)
     }
 }
 
-RefreshImages(*)
+RefreshAll(*)
 {
-    global imagePath
+    global imagePath, defaLocImages, updateBusy
 
-    if (imagePath = "") {
-        LogToWindow("No image source has been selected.", 1, 1)
+    if updateBusy {
+        LogToWindow("Cannot refresh while another operation is in progress.", 1, 1)
         return
     }
-    ConnectImageSource(imagePath)
+
+    LogToWindow("Refreshing network, disks, and images...", 1, 1)
+    LogToWindow("Renewing IP addresses...", 1, 1)
+    RunCMD("ipconfig.exe /renew",,, ProcessCommandOutput)
+    if (RunCMD.ExitCode != 0)
+        LogToWindow("IP address renewal failed (exit code " . RunCMD.ExitCode . ").", 1, 1)
+
+    IpCheck()
+    listDisk()
+    path := imagePath != "" ? imagePath : defaLocImages
+    ConnectImageSource(path)
 }
 
 ImageSelectionChanged(control, *)
