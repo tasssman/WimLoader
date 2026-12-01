@@ -4,12 +4,13 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "2.2.0.016"
+version := "2.2.0.017"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
 iniName := "wimloader.ini"
 imagePath := ""
+imagePaths := []
 ownedMappings := []
 
 mainGui := Gui(, "WIM Loader " . version)
@@ -355,7 +356,7 @@ FormatDisk(disk, excludeUsb := false)
 
 ConnectImageSource(path)
 {
-    global imagePath, imagePathText, imagesList, reviewImage
+    global imagePath, imagePathText, imagesList, imagePaths, reviewImage
 
     path := RTrim(Trim(path), "\")
     if RegExMatch(path, "i)^[a-z]:$")
@@ -377,6 +378,7 @@ ConnectImageSource(path)
     imagePath := path
     imagePathText.Value := path
     imagesList.Delete()
+    imagePaths := []
     UpdateInstallAvailability()
     reviewImage.Value := "Not selected"
     CheckForUpdate()
@@ -386,13 +388,16 @@ ConnectImageSource(path)
 
 loadingImages(path)
 {
-    global imagesList
+    global imagesList, imagePaths
 
     LogToWindow("Loading images...", 1, 1)
     imagesList.Delete()
+    imagePaths := []
     UpdateInstallAvailability()
-    Loop Files RTrim(path, "\") . "\*.wim"
-        imagesList.Add([A_LoopFileFullPath])
+    Loop Files RTrim(path, "\") . "\*.wim" {
+        imagePaths.Push(A_LoopFileFullPath)
+        imagesList.Add([A_LoopFileName])
+    }
     LogToWindow("Loading images DONE. Current path: " . path, 1, 1)
 }
 
@@ -476,12 +481,13 @@ UpdateInstallAvailability()
 
 InstallImage(*)
 {
-    global diskList, diskRows, imagesList, mainGui, updateBusy
+    global diskList, diskRows, imagesList, imagePaths, mainGui, updateBusy
 
     if updateBusy
         return
     row := diskList.GetNext()
-    image := imagesList.Text
+    imageRow := imagesList.Value
+    image := imageRow > 0 && imageRow <= imagePaths.Length ? imagePaths[imageRow] : ""
     if !row || image = "" {
         LogToWindow("Select a disk and image before installing.", 1, 1)
         return
