@@ -482,6 +482,7 @@ UpdateInstallAvailability()
 InstallImage(*)
 {
     global diskList, diskRows, imagesList, imagePaths, mainGui, updateBusy
+    global UsbShow, formatDiskButton, formatAllButton, ChangePathButton, RefreshAllButton, installButton, updateButton
 
     if updateBusy
         return
@@ -501,7 +502,12 @@ InstallImage(*)
     updateBusy := true
     mainGui.Opt("+Disabled")
     scriptPath := ""
+    controlStates := []
     try {
+        for control in [UsbShow, diskList, formatDiskButton, formatAllButton, ChangePathButton, RefreshAllButton, imagesList, installButton, updateButton] {
+            controlStates.Push({Control: control, Enabled: control.Enabled})
+            control.Enabled := false
+        }
         UpdateProgress(0, "Preparing installation...")
         LogToWindow("Installing " . image . " to disk " . disk.Number . ": " . disk.Model . " (UEFI).", 1, 1)
         isWinPE := false
@@ -612,6 +618,8 @@ InstallImage(*)
             catch Error as err
                 LogToWindow("Could not remove temporary installation script: " . err.Message, 1, 1)
         }
+        for state in controlStates
+            state.Control.Enabled := state.Enabled
         try listDisk()
         catch Error as err
             LogToWindow("Could not refresh the disk list: " . err.Message, 1, 1)
