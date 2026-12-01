@@ -4,7 +4,7 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "2.2.0.015"
+version := "2.2.0.016"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
@@ -28,7 +28,7 @@ diskList.ModifyCol(3, 85)
 diskList.ModifyCol(4, 150)
 diskStatusText := mainGui.Add("Text", "x40 y280 w250 h20 c64748B", "No destination disk selected")
 formatDiskButton := mainGui.Add("Button", "x305 y276 w145 h27 Disabled", "Format selected disk")
-mainGui.Add("Button", "x453 y276 w125 h27 Disabled", "Format all disks")
+formatAllButton := mainGui.Add("Button", "x453 y276 w125 h27", "Format all disks")
 
 mainGui.SetFont("s10 bold", "Segoe UI")
 mainGui.Add("GroupBox", "x24 y340 w570 h268", "2. Select a Windows image")
@@ -73,6 +73,7 @@ updateButton.OnEvent("Click", UpdateApp)
 UsbShow.OnEvent("Click", ShowDrivesUsb)
 diskList.OnEvent("ItemSelect", DiskSelectionChanged)
 formatDiskButton.OnEvent("Click", FormatSelectedDisk)
+formatAllButton.OnEvent("Click", FormatAllDisks)
 installButton.OnEvent("Click", InstallImage)
 ChangePathButton.OnEvent("Click", ChangePath)
 RefreshAllButton.OnEvent("Click", RefreshAll)
@@ -212,10 +213,97 @@ FormatSelectedDisk(*)
 
     updateBusy := true
     mainGui.Opt("+Disabled")
-    scriptPath := ""
     try {
         UpdateProgress(0, "Formatting disk " . disk.Number . "...")
         LogToWindow("Formatting disk " . disk.Number . ": " . disk.Model . ".", 1, 1)
+        FormatDisk(disk)
+        UpdateProgress(100, "Disk formatting completed")
+        LogToWindow("Disk " . disk.Number . " formatted successfully.", 1, 1)
+    } catch Error as err {
+        UpdateProgress(, "Disk formatting failed")
+        LogToWindow("Disk formatting failed: " . err.Message, 1, 1)
+    } finally {
+        try listDisk()
+        catch Error as err
+            LogToWindow("Could not refresh the disk list: " . err.Message, 1, 1)
+        mainGui.Opt("-Disabled")
+        updateBusy := false
+    }
+}
+
+FormatAllDisks(*)
+{
+    global mainGui, updateBusy
+
+    if updateBusy
+        return
+    updateBusy := true
+    mainGui.Opt("+Disabled")
+    try {
+        LogToWindow("Finding non-USB disks to format...", 1, 1)
+        query := "$ErrorActionPreference = 'Stop'; $all = @(Get-Disk);"
+            . " foreach ($disk in $all) { if ([string]::IsNullOrWhiteSpace([string]$disk.BusType) -or $disk.BusType -eq 'Unknown') { throw ('Unknown bus type for disk ' + $disk.Number) } };"
+            . " $disks = @($all | Where-Object { $_.BusType -ne 'USB' });"
+            . " foreach ($disk in $disks) { if ([string]::IsNullOrWhiteSpace($disk.UniqueId) -or $disk.UniqueId -match '[|\r\n]') { throw ('Invalid unique ID for disk ' + $disk.Number) } };"
+            . " foreach ($disk in $disks) { [Console]::WriteLine(('{0}|{1}' -f $disk.Number, $disk.UniqueId)) }"
+        output := RunCMD("powershell.exe -NoProfile -NonInteractive -Command `"" . query . "`"")
+        if (RunCMD.ExitCode != 0)
+            throw Error("Could not enumerate non-USB disks: " . Trim(output))
+        disks := []
+        numbers := ""
+        for line in StrSplit(Trim(output, " `t`r`n"), "`n", "`r") {
+            if (line = "")
+                continue
+            if !RegExMatch(line, "^(\d+)\|(.+)$", &match)
+                throw Error("Invalid disk enumeration result: " . line)
+            disks.Push({Number: match[1], UniqueId: match[2]})
+            numbers .= (numbers = "" ? "" : ", ") . match[1]
+        }
+        if (disks.Length = 0) {
+            LogToWindow("No non-USB disks found to format.", 1, 1)
+            return
+        }
+        result := MsgBox("Erase and format all non-USB disks listed below?`n`nDisk numbers: " . numbers
+            . "`n`nAll data on these disks will be lost, including on the WinPE boot disk if it is not USB.",
+            "Format all disks", "YesNo Icon! Default2 Owner" . mainGui.Hwnd)
+        mainGui.Opt("+Disabled")
+        if (result != "Yes") {
+            LogToWindow("Formatting all disks canceled.", 1, 1)
+            return
+        }
+
+        succeeded := 0
+        failed := 0
+        for disk in disks {
+            UpdateProgress(, "Formatting disk " . disk.Number . "...")
+            LogToWindow("Formatting disk " . disk.Number . ".", 1, 1)
+            try {
+                FormatDisk(disk, true)
+                succeeded += 1
+                LogToWindow("Disk " . disk.Number . " formatted successfully.", 1, 1)
+            } catch Error as err {
+                failed += 1
+                LogToWindow("Disk " . disk.Number . " formatting failed: " . err.Message, 1, 1)
+            }
+        }
+        UpdateProgress(failed = 0 ? 100 : "", failed = 0 ? "All disks formatted" : "Disk formatting completed with errors")
+        LogToWindow("Formatting all disks finished: " . succeeded . " succeeded, " . failed . " failed.", 1, 1)
+    } catch Error as err {
+        UpdateProgress(, "Disk formatting failed")
+        LogToWindow("Could not format all disks: " . err.Message, 1, 1)
+    } finally {
+        try listDisk()
+        catch Error as err
+            LogToWindow("Could not refresh the disk list: " . err.Message, 1, 1)
+        mainGui.Opt("-Disabled")
+        updateBusy := false
+    }
+}
+
+FormatDisk(disk, excludeUsb := false)
+{
+    scriptPath := ""
+    try {
         tempName := Buffer(520, 0)
         if !DllCall("Kernel32\GetTempFileNameW", "str", A_Temp, "str", "wld", "uint", 0, "ptr", tempName, "uint")
             throw OSError(A_LastError, , "Could not create the disk formatting script.")
@@ -232,6 +320,9 @@ FormatSelectedDisk(*)
                 $disk = Get-Disk -Number $number -ErrorAction Stop
                 if ([string]::IsNullOrWhiteSpace($disk.UniqueId) -or $disk.UniqueId -cne $expectedId) {
                     throw 'The selected disk identity changed; formatting was canceled.'
+                }
+                if (" . (excludeUsb ? "[string]::IsNullOrWhiteSpace([string]$disk.BusType) -or $disk.BusType -eq 'Unknown' -or $disk.BusType -eq 'USB'" : "$false") . ") {
+                    throw 'The disk is USB or its bus type is unknown; formatting was canceled.'
                 }
                 if ($disk.PartitionStyle -ne 'RAW') {
                     Clear-Disk -InputObject $disk -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop
@@ -253,22 +344,12 @@ FormatSelectedDisk(*)
         RunCMD('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' . scriptPath . '"',,, ProcessCommandOutput)
         if (RunCMD.ExitCode != 0)
             throw Error("Disk formatting failed (exit code " . RunCMD.ExitCode . "). The disk may have been partially modified; inspect it before retrying.")
-        UpdateProgress(100, "Disk formatting completed")
-        LogToWindow("Disk " . disk.Number . " formatted successfully.", 1, 1)
-    } catch Error as err {
-        UpdateProgress(, "Disk formatting failed")
-        LogToWindow("Disk formatting failed: " . err.Message, 1, 1)
     } finally {
         if (scriptPath != "") {
             try FileDelete(scriptPath)
             catch Error as err
                 LogToWindow("Could not remove temporary formatting script: " . err.Message, 1, 1)
         }
-        try listDisk()
-        catch Error as err
-            LogToWindow("Could not refresh the disk list: " . err.Message, 1, 1)
-        mainGui.Opt("-Disabled")
-        updateBusy := false
     }
 }
 
