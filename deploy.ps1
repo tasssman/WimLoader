@@ -6,7 +6,8 @@ param(
     [string]$AutoHotkeyBasePath,
 
     [string]$ImagePath,
-    [string]$Destination = '\\ntshare\helpdesk\scripts\WinPE_HW\media\sources'
+    [string]$Destination = '\\ntshare\helpdesk\scripts\WinPE_HW\media\sources',
+    [string]$ApplicationDestination = '\\ntshare\helpdesk\scripts\WimLoader'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,9 +46,13 @@ if (-not (Test-Path -LiteralPath $workRoot -PathType Container)) {
 if (-not (Test-Path -LiteralPath $Destination -PathType Container)) {
     throw "Destination directory is not accessible: $Destination"
 }
+if (-not (Test-Path -LiteralPath $ApplicationDestination -PathType Container)) {
+    throw "Application destination directory is not accessible: $ApplicationDestination"
+}
 
 $imageFile = (Resolve-Path -LiteralPath $ImagePath).ProviderPath
 $destinationPath = (Resolve-Path -LiteralPath $Destination).ProviderPath
+$applicationDestinationPath = (Resolve-Path -LiteralPath $ApplicationDestination).ProviderPath
 $publishedImage = Join-Path $destinationPath 'boot.wim'
 $publishedManifest = Join-Path $destinationPath 'winpe-update.ini'
 if ([string]::Equals($imageFile, $publishedImage, [StringComparison]::OrdinalIgnoreCase)) {
@@ -62,12 +67,30 @@ if ($versionMatches.Count -ne 1) {
     throw 'Expected exactly one valid version assignment in WimLoader.ahk.'
 }
 $version = $versionMatches[0].Groups[1].Value
+$git = (Get-Command git.exe -ErrorAction Stop).Source
+$releaseCommit = '6b8450423fb2b34b1b442ece55054ca492a7351f'
+& $git -C $PSScriptRoot merge-base --is-ancestor $releaseCommit HEAD
+if ($LASTEXITCODE -ne 0) {
+    throw 'The 3.0.0 release commit is not an ancestor of HEAD; cannot generate the change list.'
+}
+$changes = @(& $git -C $PSScriptRoot log --reverse --format=%s "$releaseCommit..HEAD")
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not read the Git history for the change list.'
+}
+$sourceChanges = @(& $git -C $PSScriptRoot status --porcelain -- 'WimLoader.ahk' 'lib')
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not check the working tree for uncommitted application changes.'
+}
+if ($sourceChanges.Count -gt 0) {
+    Write-Warning 'The application has uncommitted changes; they will not appear in the Git change list.'
+}
 $dism = (Get-Command dism.exe -ErrorAction Stop).Source
 $id = [guid]::NewGuid().ToString('N')
 $workDir = Join-Path $workRoot ".deploy-$id"
 $mountDir = Join-Path $workDir 'mount'
 $workingImage = Join-Path $workDir 'boot.wim'
 $executable = Join-Path $workDir 'WimLoader.exe'
+$changeList = Join-Path $workDir 'changes.txt'
 $publishDir = Join-Path $destinationPath "wimloader-deploy-$id"
 $lock = $null
 $mountMayExist = $false
@@ -91,6 +114,13 @@ try {
         throw "AutoHotkey compilation did not produce the executable: $executable"
     }
     Write-Host "Compilation completed: WimLoader $version."
+    $changeLines = @('Changes since 3.0.0 (committed):', '')
+    if ($changes.Count -gt 0) {
+        $changeLines += @($changes | ForEach-Object { '- ' + $_ })
+    } else {
+        $changeLines += 'No changes.'
+    }
+    [System.IO.File]::WriteAllLines($changeList, [string[]]$changeLines, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host 'Copying the source image to the working directory...'
     Copy-Item -LiteralPath $imageFile -Destination $workingImage
@@ -130,6 +160,10 @@ try {
     Move-Item -LiteralPath $stagedImage -Destination $publishedImage -Force
     Move-Item -LiteralPath $stagedManifest -Destination $publishedManifest
     Write-Host "Published WimLoader $version to $destinationPath."
+    Write-Host "Publishing the executable and change list to $applicationDestinationPath..."
+    Copy-Item -LiteralPath $executable -Destination (Join-Path $applicationDestinationPath "WimLoader_$version.exe") -Force
+    Copy-Item -LiteralPath $changeList -Destination (Join-Path $applicationDestinationPath 'changes.txt') -Force
+    Write-Host 'Executable and change list published.'
     Remove-Item -LiteralPath $publishDir
 } catch {
     $failure = $_
