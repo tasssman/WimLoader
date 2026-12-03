@@ -4,7 +4,7 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "3.0.0"
+version := "3.0.1"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
@@ -18,27 +18,27 @@ mainGui.BackColor := "F4F7FB"
 mainGui.SetFont("s10", "Segoe UI")
 
 mainGui.SetFont("s10 bold", "Segoe UI")
-mainGui.Add("GroupBox", "x24 y24 w570 h302", "1. Select a destination disk")
+mainGui.Add("GroupBox", "x24 y24 w570 h270", "1. Select a destination disk")
 mainGui.SetFont("s9", "Segoe UI")
 mainGui.Add("Text", "x40 y52 w400 h20 c64748B", "The selected disk will be erased during installation.")
 UsbShow := mainGui.Add("CheckBox", "x40 y81 w130 h22", "Show USB drives")
-diskList := mainGui.Add("ListView", "x40 y114 w538 h154 -Multi", ["Disk", "Model", "Size", "Partition style"])
+diskList := mainGui.Add("ListView", "x40 y114 w538 h122 -Multi", ["Disk", "Model", "Size", "Partition style"])
 diskList.ModifyCol(1, 65)
 diskList.ModifyCol(2, 190)
 diskList.ModifyCol(3, 85)
 diskList.ModifyCol(4, 150)
-diskStatusText := mainGui.Add("Text", "x40 y280 w250 h20 c64748B", "No destination disk selected")
-formatDiskButton := mainGui.Add("Button", "x305 y276 w145 h27 Disabled", "Format selected disk")
-formatAllButton := mainGui.Add("Button", "x453 y276 w125 h27", "Format all disks")
+diskStatusText := mainGui.Add("Text", "x40 y248 w250 h20 c64748B", "No destination disk selected")
+formatDiskButton := mainGui.Add("Button", "x305 y244 w145 h27 Disabled", "Format selected disk")
+formatAllButton := mainGui.Add("Button", "x453 y244 w125 h27", "Format all disks")
 
 mainGui.SetFont("s10 bold", "Segoe UI")
-mainGui.Add("GroupBox", "x24 y340 w570 h268", "2. Select a Windows image")
+mainGui.Add("GroupBox", "x24 y308 w570 h300", "2. Select a Windows image")
 mainGui.SetFont("s9", "Segoe UI")
-mainGui.Add("Text", "x40 y369 w360 h20 c64748B", "Choose a WIM file from the image source.")
-ChangePathButton := mainGui.Add("Button", "x342 y365 w112 h28", "Change path")
-RefreshAllButton := mainGui.Add("Button", "x463 y365 w115 h28", "Refresh all")
-imagePathText := mainGui.Add("Edit", "x40 y401 w538 h27 ReadOnly")
-imagesList := mainGui.Add("ListBox", "x40 y438 w538 h152")
+mainGui.Add("Text", "x40 y337 w360 h20 c64748B", "Choose a WIM file from the image source.")
+ChangePathButton := mainGui.Add("Button", "x342 y333 w112 h28", "Change path")
+RefreshAllButton := mainGui.Add("Button", "x463 y333 w115 h28", "Refresh all")
+imagePathText := mainGui.Add("Edit", "x40 y369 w538 h27 ReadOnly")
+imagesList := mainGui.Add("ListBox", "x40 y406 w538 h184")
 
 mainGui.SetFont("s10 bold", "Segoe UI")
 mainGui.Add("GroupBox", "x610 y24 w346 h254", "3. Review installation")
