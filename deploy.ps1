@@ -67,63 +67,12 @@ if ($versionMatches.Count -ne 1) {
     throw 'Expected exactly one valid version assignment in WimLoader.ahk.'
 }
 $version = $versionMatches[0].Groups[1].Value
-$git = (Get-Command git.exe -ErrorAction Stop).Source
-$tags = @(& $git -C $PSScriptRoot tag --merged HEAD --list 'v[0-9]*')
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not read Git release tags.'
-}
-$releaseTags = @($tags | Where-Object {
-    $_ -match '^v\d+\.\d+\.\d+(?:\.\d+)?$' -and
-    [version]$_.Substring(1) -ge [version]'3.0.0' -and
-    [version]$_.Substring(1) -le [version]$version
-} | Sort-Object { [version]$_.Substring(1) })
-if ($releaseTags.Count -eq 0 -or $releaseTags[0] -ne 'v3.0.0') {
-    throw 'The v3.0.0 tag must be available and reachable from HEAD to generate the change list.'
-}
-$null = & $git -C $PSScriptRoot rev-parse --verify --quiet 'refs/tags/2.1.2^{commit}'
-if ($LASTEXITCODE -ne 0) {
-    throw 'The 2.1.2 tag must be available to generate the change list.'
-}
-$releaseTags = @('2.1.2') + $releaseTags
-$changeLines = @('WimLoader release history', '')
-for ($i = 1; $i -lt $releaseTags.Count; $i++) {
-    $fromTag = $releaseTags[$i - 1]
-    $toTag = $releaseTags[$i]
-    $fromRef = 'refs/tags/' + $fromTag
-    $toRef = 'refs/tags/' + $toTag
-    & $git -C $PSScriptRoot merge-base --is-ancestor $fromRef $toRef
-    if ($LASTEXITCODE -ne 0) {
-        throw "Release tag $fromTag is not an ancestor of $toTag."
-    }
-    $commits = @(& $git -C $PSScriptRoot log --reverse '--format=%h %s%n%b' "$fromRef..$toRef")
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not read Git history from $fromTag to $toTag."
-    }
-    $changeLines += @("$fromTag -> $toTag", '')
-    if ($commits.Count -gt 0) {
-        $changeLines += $commits
-    } else {
-        $changeLines += 'No commits.'
-    }
-    $changeLines += ''
-}
-if ($releaseTags[-1] -ne ('v' + $version)) {
-    Write-Warning "No reachable tag for version $version; change history ends at $($releaseTags[-1])."
-}
-$sourceChanges = @(& $git -C $PSScriptRoot status --porcelain -- 'WimLoader.ahk' 'lib')
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not check the working tree for uncommitted application changes.'
-}
-if ($sourceChanges.Count -gt 0) {
-    Write-Warning 'The application has uncommitted changes; they will not appear in the tagged release history.'
-}
 $dism = (Get-Command dism.exe -ErrorAction Stop).Source
 $id = [guid]::NewGuid().ToString('N')
 $workDir = Join-Path $workRoot ".deploy-$id"
 $mountDir = Join-Path $workDir 'mount'
 $workingImage = Join-Path $workDir 'boot.wim'
 $executable = Join-Path $workDir 'WimLoader.exe'
-$changeList = Join-Path $workDir 'changes.txt'
 $publishDir = Join-Path $destinationPath "wimloader-deploy-$id"
 $lock = $null
 $mountMayExist = $false
@@ -147,7 +96,6 @@ try {
         throw "AutoHotkey compilation did not produce the executable: $executable"
     }
     Write-Host "Compilation completed: WimLoader $version."
-    [System.IO.File]::WriteAllLines($changeList, [string[]]$changeLines, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host 'Copying the source image to the working directory...'
     Copy-Item -LiteralPath $imageFile -Destination $workingImage
@@ -187,10 +135,9 @@ try {
     Move-Item -LiteralPath $stagedImage -Destination $publishedImage -Force
     Move-Item -LiteralPath $stagedManifest -Destination $publishedManifest
     Write-Host "Published WimLoader $version to $destinationPath."
-    Write-Host "Publishing the executable and change list to $applicationDestinationPath..."
+    Write-Host "Publishing the executable to $applicationDestinationPath..."
     Copy-Item -LiteralPath $executable -Destination (Join-Path $applicationDestinationPath "WimLoader_$version.exe") -Force
-    Copy-Item -LiteralPath $changeList -Destination (Join-Path $applicationDestinationPath 'changes.txt') -Force
-    Write-Host 'Executable and change list published.'
+    Write-Host 'Executable published.'
     Remove-Item -LiteralPath $publishDir
 } catch {
     $failure = $_
