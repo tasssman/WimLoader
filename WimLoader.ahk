@@ -4,7 +4,7 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "3.0.1"
+version := "3.0.2"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
@@ -333,7 +333,12 @@ FormatDisk(disk, excludeUsb := false)
                     throw 'The disk identity changed after clearing; formatting stopped.'
                 }
                 $disk = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru -Confirm:$false -ErrorAction Stop
-                $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+                New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter -ErrorAction Stop | Out-Null
+                $partitions = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop)
+                if ($partitions.Count -ne 1) {
+                    throw ('Expected one partition after creation, found ' + $partitions.Count + '.')
+                }
+                $partition = $partitions[0]
                 Format-Volume -Partition $partition -FileSystem NTFS -Confirm:$false -ErrorAction Stop | Out-Null
                 Write-Output 'Disk formatting completed.'
             } catch {
