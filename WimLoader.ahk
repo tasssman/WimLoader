@@ -4,7 +4,7 @@
 #Include lib\RunCmd.ahk
 
 defaLocImages := "\\pchw\images"
-version := "3.0.2"
+version := "3.0.3"
 updateSource := "\\ntshare\helpdesk\scripts\WinPE_HW\media\sources"
 availableUpdate := ""
 updateBusy := false
@@ -303,8 +303,31 @@ FormatAllDisks(*)
 
 FormatDisk(disk, excludeUsb := false)
 {
+    static lastDiskPartFinish := 0
+
     scriptPath := ""
     try {
+        if !RegExMatch(disk.Number, "^\d+$") || disk.UniqueId = ""
+            throw Error("Cannot format the disk: its number or unique ID is invalid.")
+
+        usedDrives := DriveGetList()
+        letter := ""
+        Loop Parse "CDEFGHIJKLMNOPQRSTUVWXYZ" {
+            if InStr(usedDrives, A_LoopField)
+                continue
+            remote := Buffer(32768, 0)
+            length := remote.Size // 2
+            status := DllCall("mpr\WNetGetConnectionW", "str", A_LoopField . ":", "ptr", remote, "uint*", &length, "uint")
+            if (status = 2250) {
+                letter := A_LoopField
+                break
+            }
+            if (status != 0 && status != 1201)
+                throw Error("Could not check drive " . A_LoopField . ": (Windows error " . status . ").")
+        }
+        if (letter = "")
+            throw Error("No free drive letter is available for disk formatting.")
+
         tempName := Buffer(520, 0)
         if !DllCall("Kernel32\GetTempFileNameW", "str", A_Temp, "str", "wld", "uint", 0, "ptr", tempName, "uint")
             throw OSError(A_LastError, , "Could not create the disk formatting script.")
@@ -325,31 +348,43 @@ FormatDisk(disk, excludeUsb := false)
                 if (" . (excludeUsb ? "[string]::IsNullOrWhiteSpace([string]$disk.BusType) -or $disk.BusType -eq 'Unknown' -or $disk.BusType -eq 'USB'" : "$false") . ") {
                     throw 'The disk is USB or its bus type is unknown; formatting was canceled.'
                 }
-                if ($disk.PartitionStyle -ne 'RAW') {
-                    Clear-Disk -InputObject $disk -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop
-                }
-                $disk = Get-Disk -Number $number -ErrorAction Stop
-                if ($disk.UniqueId -cne $expectedId) {
-                    throw 'The disk identity changed after clearing; formatting stopped.'
-                }
-                $disk = Initialize-Disk -InputObject $disk -PartitionStyle GPT -PassThru -Confirm:$false -ErrorAction Stop
-                New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter -ErrorAction Stop | Out-Null
-                $partitions = @(Get-Partition -DiskNumber $disk.Number -ErrorAction Stop)
-                if ($partitions.Count -ne 1) {
-                    throw ('Expected one partition after creation, found ' + $partitions.Count + '.')
-                }
-                $partition = $partitions[0]
-                Format-Volume -Partition $partition -FileSystem NTFS -Confirm:$false -ErrorAction Stop | Out-Null
-                Write-Output 'Disk formatting completed.'
             } catch {
                 [Console]::Error.WriteLine($_.Exception.Message)
                 exit 1
             }"
         )
         FileAppend(script, scriptPath, "UTF-8")
+
+        if lastDiskPartFinish {
+            remaining := 15000 - (A_TickCount - lastDiskPartFinish)
+            if (remaining > 0)
+                Sleep(remaining)
+        }
         RunCMD('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' . scriptPath . '"',,, ProcessCommandOutput)
         if (RunCMD.ExitCode != 0)
-            throw Error("Disk formatting failed (exit code " . RunCMD.ExitCode . "). The disk may have been partially modified; inspect it before retrying.")
+            throw Error("Disk identity or bus type verification failed (exit code " . RunCMD.ExitCode . ").")
+
+        FileDelete(scriptPath)
+        script :=
+        (
+            "select disk " . disk.Number . "
+            clean
+            convert gpt
+            create partition primary
+            format quick fs=ntfs
+            assign letter=" . letter . "
+            exit"
+        )
+        FileAppend(script, scriptPath, "CP0")
+        try {
+            RunCMD('diskpart.exe /s "' . scriptPath . '"',,, ProcessCommandOutput)
+        } finally {
+            lastDiskPartFinish := A_TickCount
+        }
+        if (RunCMD.ExitCode != 0)
+            throw Error("Disk formatting failed (DiskPart exit code " . RunCMD.ExitCode . "). The disk may have been partially modified; inspect it before retrying.")
+        if !DirExist(letter . ":\")
+            throw Error("The drive assigned by DiskPart is not accessible: " . letter . ":\. The disk may have been partially modified; inspect it before retrying.")
     } finally {
         if (scriptPath != "") {
             try FileDelete(scriptPath)
